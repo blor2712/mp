@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>미로 경로 채점 시스템</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans KR -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+
+  <style>
+    /* Custom font & base styling */
+    body {
+      font-family: 'Inter', 'Noto Sans KR', sans-serif;
+      background-color: #090d16;
+      color: #f8fafc;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Subtle radial ambient glow behind the main input box */
+    .ambient-bg {
+      background:
+        radial-gradient(circle at 50% 42%, rgba(34, 211, 238, 0.11) 0%, rgba(15, 23, 42, 0.0) 52%),
+        radial-gradient(circle at 80% 80%, rgba(16, 185, 129, 0.06) 0%, rgba(9, 13, 22, 0) 45%),
+        #090d16;
+    }
+
+    /* Smooth pop-in animation for each arrow */
+    @keyframes popIn {
+      0% {
+        opacity: 0;
+        transform: scale(0.45) translateY(8px);
+      }
+      70% {
+        opacity: 1;
+        transform: scale(1.12) translateY(-2px);
+      }
+      100% {
+        opacity: 1;
+        transform: scale(1) translateY(0);
+      }
+    }
+
+    .arrow-pop {
+      animation: popIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* Shake animation for wrong answer feedback */
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      15% { transform: translateX(-10px); }
+      30% { transform: translateX(9px); }
+      45% { transform: translateX(-7px); }
+      60% { transform: translateX(6px); }
+      75% { transform: translateX(-4px); }
+      90% { transform: translateX(3px); }
+    }
+
+    .shake-error {
+      animation: shake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+    }
+
+    /* Celebratory 726 entrance & subtle pulse */
+    @keyframes revealScale {
+      0% {
+        opacity: 0;
+        transform: scale(0.7);
+        filter: blur(10px);
+      }
+      65% {
+        opacity: 1;
+        transform: scale(1.04);
+        filter: blur(0);
+      }
+      100% {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    .success-reveal {
+      animation: revealScale 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    .glow-726 {
+      text-shadow:
+        0 0 32px rgba(251, 191, 36, 0.45),
+        0 0 70px rgba(16, 185, 129, 0.35);
+    }
+
+    /* Glassmorphism panel */
+    .glass-card {
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.65);
+    }
+
+    /* Custom subtle scrollbar inside arrow box if sequence grows long */
+    .arrow-scroll::-webkit-scrollbar {
+      height: 6px;
+      width: 6px;
+    }
+    .arrow-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .arrow-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.25);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="ambient-bg min-h-screen flex flex-col justify-between items-center select-none p-4 sm:p-6">
+
+  <!-- Top spacer for visual centering -->
+  <header class="w-full max-w-4xl pt-4 pb-2 text-center">
+    <h1 class="text-lg sm:text-xl font-semibold tracking-widest text-slate-400 uppercase">
+      미로 경로 입력
+    </h1>
+  </header>
+
+  <!-- Main Player Interface -->
+  <main class="w-full max-w-4xl flex-1 flex flex-col items-center justify-center gap-6">
+    <!-- Prominent Central Arrow Display Box -->
+    <div
+      id="inputBox"
+      class="glass-card w-full min-h-[200px] sm:min-h-[240px] rounded-3xl p-6 sm:p-10 flex flex-col items-center justify-center transition-all duration-300 border border-slate-700/60"
+      aria-live="polite"
+    >
+      <!-- Arrow sequence container -->
+      <div
+        id="arrowContainer"
+        class="arrow-scroll w-full flex flex-wrap items-center justify-center gap-3 sm:gap-4 max-h-[45vh] overflow-y-auto py-2"
+      >
+        <!-- Placeholder shown when no arrows are entered -->
+        <span id="emptyPlaceholder" class="text-slate-500 text-base sm:text-lg font-medium tracking-wide">
+          방향키 또는 WASD를 눌러 경로를 입력하세요
+        </span>
+      </div>
+    </div>
+
+    <!-- Subtle Wrong Feedback Area (Fixed height to prevent layout jump) -->
+    <div class="h-9 flex items-center justify-center">
+      <p
+        id="feedbackMsg"
+        class="text-rose-400 font-semibold text-base sm:text-lg tracking-wide opacity-0 transition-opacity duration-200"
+      >
+        틀렸습니다.
+      </p>
+    </div>
+
+    <!-- Minimal On-Screen Touch/Click Controls (helpful on mobile/touch) -->
+    <div class="flex sm:hidden flex-col items-center gap-2 mt-1">
+      <button
+        type="button"
+        data-dir="U"
+        class="touch-dir w-14 h-14 rounded-2xl bg-slate-800/80 border border-slate-700 text-cyan-300 text-2xl font-bold active:scale-95 transition"
+        aria-label="위"
+      >↑</button>
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          data-dir="L"
+          class="touch-dir w-14 h-14 rounded-2xl bg-slate-800/80 border border-slate-700 text-cyan-300 text-2xl font-bold active:scale-95 transition"
+          aria-label="왼쪽"
+        >←</button>
+        <button
+          type="button"
+          data-dir="D"
+          class="touch-dir w-14 h-14 rounded-2xl bg-slate-800/80 border border-slate-700 text-cyan-300 text-2xl font-bold active:scale-95 transition"
+          aria-label="아래"
+        >↓</button>
+        <button
+          type="button"
+          data-dir="R"
+          class="touch-dir w-14 h-14 rounded-2xl bg-slate-800/80 border border-slate-700 text-cyan-300 text-2xl font-bold active:scale-95 transition"
+          aria-label="오른쪽"
+        >→</button>
+      </div>
+      <div class="flex items-center gap-2 mt-1">
+        <button
+          type="button"
+          id="mobileBackspace"
+          class="px-5 py-2.5 rounded-xl bg-slate-800/80 border border-slate-700 text-slate-300 text-sm font-medium active:scale-95 transition"
+        >지우기</button>
+        <button
+          type="button"
+          id="mobileEnter"
+          class="px-6 py-2.5 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-sm font-semibold active:scale-95 transition"
+        >채점</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Subtle Bottom Hint -->
+  <footer class="w-full max-w-4xl pb-4 pt-6 text-center">
+    <p class="text-slate-500 text-xs sm:text-sm tracking-wide">
+      WASD / 방향키: 경로 입력
+      <span class="mx-2 text-slate-700">|</span>
+      Backspace: 이전 삭제
+      <span class="mx-2 text-slate-700">|</span>
+      Enter: 채점
+    </p>
+  </footer>
+
+  <!-- Full-Screen Success Overlay (Reveals giant 726) -->
+  <div
+    id="successOverlay"
+    class="fixed inset-0 z-40 hidden items-center justify-center bg-[#060a12]/95 backdrop-blur-md p-6"
+  >
+    <div class="absolute inset-0 pointer-events-none"
+         style="background: radial-gradient(circle at 50% 50%, rgba(16, 185, 129, 0.18) 0%, rgba(251, 191, 36, 0.08) 32%, transparent 65%);">
+    </div>
+    <div class="relative z-10 flex flex-col items-center text-center success-reveal">
+      <span class="text-emerald-300 text-xl sm:text-2xl font-bold tracking-widest mb-2">
+        정답입니다!
+      </span>
+      <div class="glow-726 text-8xl sm:text-[10rem] md:text-[12rem] font-black leading-none tracking-tight bg-gradient-to-b from-amber-200 via-yellow-300 to-emerald-400 bg-clip-text text-transparent my-2">
+        726
+      </div>
+      <button
+        type="button"
+        id="successCloseBtn"
+        class="mt-10 px-6 py-2.5 rounded-xl bg-slate-800/70 hover:bg-slate-700/80 border border-slate-600/50 text-slate-300 text-sm font-medium transition cursor-pointer"
+      >
+        돌아가기 (Esc / Enter)
+      </button>
+    </div>
+  </div>
+
+  <!-- Hidden Operator Modal (Triggered by typing "nota4ever") -->
+  <div
+    id="adminModal"
+    class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+  >
+    <div class="glass-card w-full max-w-2xl rounded-3xl p-6 sm:p-8 border border-slate-700/80 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-5">
+        <div>
+          <h2 class="text-lg sm:text-xl font-bold text-slate-100">운영자 설정</h2>
+          <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+            현재 활성 맵:
+            <span id="activeMapLabel" class="text-cyan-300 font-bold ml-1">M1</span>
+          </p>
+        </div>
+        <button
+          type="button"
+          id="adminCloseBtn"
+          class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-medium transition cursor-pointer"
+        >
+          닫기
+        </button>
+      </div>
+
+      <!-- Map Selection Grid -->
+      <div id="mapGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
+        <!-- Populated dynamically via JS -->
+      </div>
+
+      <!-- Admin Footer Actions -->
+      <div class="flex items-center justify-between pt-4 border-t border-slate-800">
+        <button
+          type="button"
+          id="adminResetInputBtn"
+          class="px-4 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-sm font-medium transition cursor-pointer"
+        >
+          현재 입력 초기화
+        </button>
+        <span class="text-xs text-slate-500">Esc로 닫기</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * Maze Path Grading System
+     * Map definitions matching the exact answer sequences.
+     */
+    const MAPS = {
+      M1: {
+        name: 'M1',
+        sequence: ['R', 'R', 'U', 'U', 'L', 'L', 'U', 'R', 'R', 'R'],
+        label: '우우상상.좌좌상우.우우'
+      },
+      M2: {
+        name: 'M2',
+        sequence: ['R', 'U', 'U', 'R', 'R', 'U'],
+        label: '우상상우.우상'
+      },
+      M3: {
+        name: 'M3',
+        sequence: ['R', 'R', 'U', 'R', 'U', 'L', 'L', 'U', 'R', 'R'],
+        label: '우우상우.상좌좌상.우우'
+      },
+      H1: {
+        name: 'H1',
+        sequence: ['U', 'R', 'R', 'U', 'L', 'U', 'R', 'R'],
+        label: '상우우상.좌상우우'
+      },
+      H2: {
+        name: 'H2',
+        sequence: ['R', 'R', 'R', 'U', 'U', 'L', 'D', 'L', 'U', 'L', 'U', 'R', 'R', 'R'],
+        label: '우우우상.상좌하좌.상좌상우.우우'
+      },
+      H3: {
+        name: 'H3',
+        sequence: ['U', 'U', 'R', 'D', 'R', 'D', 'R', 'U', 'U', 'L', 'U', 'R'],
+        label: '상상우하.우하우상.상좌상우'
+      }
+    };
+
+    const ARROW_SYMBOL = {
+      U: '↑',
+      D: '↓',
+      L: '←',
+      R: '→'
+    };
+
+    const SECRET_CODE = 'nota4ever';
+
+    // Application state
+    let currentMapKey = 'M1';
+    let userInput = [];
+    let keyBuffer = '';
+    let isSuccessOpen = false;
+    let isAdminOpen = false;
+    let feedbackTimer = null;
+
+    // Track if the 'a' inside "nota4ever" recently appended a stray 'L'
+    // Specifically: index in keyBuffer history isn't needed if we remove the last 'L' when triggered.
+    // Even better: record for each typed character whether it pushed an arrow.
+    let historyLog = []; // stores { char: string, pushedDir: string | null }
+
+    // DOM Elements
+    const inputBox = document.getElementById('inputBox');
+    const arrowContainer = document.getElementById('arrowContainer');
+    const emptyPlaceholder = document.getElementById('emptyPlaceholder');
+    const feedbackMsg = document.getElementById('feedbackMsg');
+    const successOverlay = document.getElementById('successOverlay');
+    const successCloseBtn = document.getElementById('successCloseBtn');
+    const adminModal = document.getElementById('adminModal');
+    const adminCloseBtn = document.getElementById('adminCloseBtn');
+    const adminResetInputBtn = document.getElementById('adminResetInputBtn');
+    const activeMapLabel = document.getElementById('activeMapLabel');
+    const mapGrid = document.getElementById('mapGrid');
+
+    /**
+     * Render the arrow sequence inside the central display box.
+     */
+    function renderArrows(animateLast = false) {
+      arrowContainer.innerHTML = '';
+
+      if (userInput.length === 0) {
+        arrowContainer.appendChild(emptyPlaceholder);
+        emptyPlaceholder.classList.remove('hidden');
+        return;
+      }
+
+      userInput.forEach((dir, idx) => {
+        const chip = document.createElement('span');
+        chip.textContent = ARROW_SYMBOL[dir];
+        chip.className =
+          'inline-flex items-center justify-center w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 ' +
+          'rounded-2xl bg-slate-800/80 border border-cyan-400/25 ' +
+          'text-cyan-300 text-3xl sm:text-4xl md:text-5xl font-bold shadow-lg shadow-cyan-950/30';
+
+        if (animateLast && idx === userInput.length - 1) {
+          chip.classList.add('arrow-pop');
+        }
+        arrowContainer.appendChild(chip);
+      });
+
+      // Keep scrolled to the bottom if many arrows exist
+      arrowContainer.scrollTop = arrowContainer.scrollHeight;
+    }
+
+    /**
+     * Append a direction ('U', 'D', 'L', 'R') to the player's input.
+     */
+    function addDirection(dir) {
+      userInput.push(dir);
+      clearWrongFeedback();
+      renderArrows(true);
+    }
+
+    /**
+     * Remove the last entered direction.
+     */
+    function removeLastDirection() {
+      if (userInput.length === 0) return;
+      userInput.pop();
+      clearWrongFeedback();
+      renderArrows(false);
+    }
+
+    /**
+     * Clear any visible error styling/message.
+     */
+    function clearWrongFeedback() {
+      feedbackMsg.classList.remove('opacity-100');
+      feedbackMsg.classList.add('opacity-0');
+      inputBox.classList.remove('border-rose-500/70', 'shake-error');
+      if (feedbackTimer) {
+        clearTimeout(feedbackTimer);
+        feedbackTimer = null;
+      }
+    }
+
+    /**
+     * Show brief wrong answer feedback with shake animation without ending or clearing input.
+     */
+    function showWrongFeedback() {
+      clearWrongFeedback();
+      // Force reflow so shake animation restarts on repeated wrong attempts
+      void inputBox.offsetWidth;
+      inputBox.classList.add('border-rose-500/70', 'shake-error');
+      feedbackMsg.classList.remove('opacity-0');
+      feedbackMsg.classList.add('opacity-100');
+
+      feedbackTimer = setTimeout(() => {
+        inputBox.classList.remove('border-rose-500/70');
+      }, 1200);
+    }
+
+    /**
+     * Grade the current player input against the active map's sequence.
+     */
+    function checkAnswer() {
+      const target = MAPS[currentMapKey].sequence;
+      const isMatch =
+        userInput.length === target.length &&
+        userInput.every((dir, i) => dir === target[i]);
+
+      if (isMatch) {
+        clearWrongFeedback();
+        openSuccessOverlay();
+      } else {
+        showWrongFeedback();
+      }
+    }
+
+    /**
+     * Show the celebratory 726 overlay.
+     */
+    function openSuccessOverlay() {
+      isSuccessOpen = true;
+      successOverlay.classList.remove('hidden');
+      successOverlay.classList.add('flex');
+    }
+
+    /**
+     * Hide the 726 overlay.
+     */
+    function closeSuccessOverlay() {
+      isSuccessOpen = false;
+      successOverlay.classList.add('hidden');
+      successOverlay.classList.remove('flex');
+    }
+
+    /**
+     * Populate the map selector buttons inside the hidden operator modal.
+     */
+    function renderAdminMaps() {
+      activeMapLabel.textContent = currentMapKey;
+      mapGrid.innerHTML = '';
+
+      Object.keys(MAPS).forEach((key) => {
+        const map = MAPS[key];
+        const isActive = key === currentMapKey;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className =
+          'text-left p-4 rounded-2xl border transition cursor-pointer flex flex-col gap-1.5 ' +
+          (isActive
+            ? 'bg-cyan-500/15 border-cyan-400/60 shadow-lg shadow-cyan-950/30'
+            : 'bg-slate-800/50 border-slate-700/70 hover:bg-slate-800 hover:border-slate-500');
+
+        const arrowStr = map.sequence.map((d) => ARROW_SYMBOL[d]).join(' ');
+
+        btn.innerHTML = `
+          <div class="flex items-center justify-between w-full">
+            <span class="text-base font-bold ${isActive ? 'text-cyan-300' : 'text-slate-100'}">${map.name}</span>
+            ${isActive ? '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-cyan-400/20 text-cyan-200">활성</span>' : ''}
+          </div>
+          <div class="text-sm font-mono tracking-wider text-slate-300 break-words">${arrowStr}</div>
+          <div class="text-[11px] text-slate-500">${map.label}</div>
+        `;
+
+        btn.addEventListener('click', () => {
+          currentMapKey = key;
+          userInput = [];
+          clearWrongFeedback();
+          closeSuccessOverlay();
+          renderArrows(false);
+          renderAdminMaps();
+          closeAdminModal();
+        });
+
+        mapGrid.appendChild(btn);
+      });
+    }
+
+    /**
+     * Open hidden operator modal.
+     */
+    function openAdminModal() {
+      isAdminOpen = true;
+      renderAdminMaps();
+      adminModal.classList.remove('hidden');
+      adminModal.classList.add('flex');
+    }
+
+    /**
+     * Close hidden operator modal.
+     */
+    function closeAdminModal() {
+      isAdminOpen = false;
+      adminModal.classList.add('hidden');
+      adminModal.classList.remove('flex');
+    }
+
+    /**
+     * Handle global keyboard input immediately without needing an input field focused.
+     */
+    window.addEventListener('keydown', (e) => {
+      const key = e.key;
+      const lowerKey = key.toLowerCase();
+
+      // Prevent browser scrolling on Arrow keys and Backspace
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(key)) {
+        e.preventDefault();
+      }
+
+      // Close overlays with Escape
+      if (key === 'Escape') {
+        if (isAdminOpen) {
+          closeAdminModal();
+          return;
+        }
+        if (isSuccessOpen) {
+          closeSuccessOverlay();
+          return;
+        }
+      }
+
+      // Allow Enter/Escape to dismiss success overlay
+      if (isSuccessOpen) {
+        if (key === 'Enter') {
+          closeSuccessOverlay();
+        }
+        return;
+      }
+
+      // While admin modal is open, ignore gameplay keys
+      if (isAdminOpen) return;
+
+      // Track secret code buffer (alphanumeric single characters only)
+      let pushedDir = null;
+
+      // Process gameplay direction inputs
+      if (key === 'ArrowUp' || lowerKey === 'w') {
+        addDirection('U');
+        pushedDir = 'U';
+      } else if (key === 'ArrowDown' || lowerKey === 's') {
+        addDirection('D');
+        pushedDir = 'D';
+      } else if (key === 'ArrowLeft' || lowerKey === 'a') {
+        addDirection('L');
+        pushedDir = 'L';
+      } else if (key === 'ArrowRight' || lowerKey === 'd') {
+        addDirection('R');
+        pushedDir = 'R';
+      } else if (key === 'Backspace') {
+        removeLastDirection();
+      } else if (key === 'Enter') {
+        checkAnswer();
+      }
+
+      // Check rolling buffer for "nota4ever"
+      if (/^[a-z0-9]$/.test(lowerKey)) {
+        keyBuffer = (keyBuffer + lowerKey).slice(-SECRET_CODE.length);
+        historyLog.push({ char: lowerKey, pushedDir });
+        if (historyLog.length > SECRET_CODE.length) {
+          historyLog.shift();
+        }
+
+        if (keyBuffer === SECRET_CODE) {
+          // Remove the single stray left arrow ('L') added by the 'a' inside "nota4ever"
+          const aEntry = historyLog.find((item) => item.char === 'a' && item.pushedDir === 'L');
+          if (aEntry) {
+            const lastLIndex = userInput.lastIndexOf('L');
+            if (lastLIndex !== -1) {
+              userInput.splice(lastLIndex, 1);
+              renderArrows(false);
+            }
+          }
+          clearWrongFeedback();
+          keyBuffer = '';
+          historyLog = [];
+          openAdminModal();
+        }
+      }
+    });
+
+    // Touch/Mobile control listeners
+    document.querySelectorAll('.touch-dir').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!isSuccessOpen && !isAdminOpen) {
+          addDirection(btn.getAttribute('data-dir'));
+        }
+      });
+    });
+
+    document.getElementById('mobileBackspace').addEventListener('click', () => {
+      if (!isSuccessOpen && !isAdminOpen) removeLastDirection();
+    });
+
+    document.getElementById('mobileEnter').addEventListener('click', () => {
+      if (!isSuccessOpen && !isAdminOpen) checkAnswer();
+    });
+
+    // Overlay & Modal button listeners
+    successCloseBtn.addEventListener('click', closeSuccessOverlay);
+    adminCloseBtn.addEventListener('click', closeAdminModal);
+    adminResetInputBtn.addEventListener('click', () => {
+      userInput = [];
+      clearWrongFeedback();
+      renderArrows(false);
+      closeAdminModal();
+    });
+
+    // Clicking outside the modal card closes the admin modal
+    adminModal.addEventListener('click', (e) => {
+      if (e.target === adminModal) closeAdminModal();
+    });
+
+    // Initial render
+    renderArrows(false);
+  </script>
+</body>
+</html>
